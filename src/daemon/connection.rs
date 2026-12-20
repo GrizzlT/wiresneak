@@ -45,9 +45,25 @@ pub async fn run_connection(connection: Connection, mut rx: GatedReceiver<IpPack
         let mut conn_tx = FramedWrite::new(conn_tx, codec.clone());
         let mut conn_rx = FramedRead::new(conn_rx, codec.clone());
 
+        let mut paths = connection.paths_stream();
+        let mut selected = None;
         loop {
             tokio::select! {
-                Some(packet) = conn_rx.next() => {
+                snapshot = paths.next() => {
+                    let Some(snapshot) = snapshot else { break };
+                    let next = snapshot.iter().find(|p| p.is_selected()).map(|p| p.remote_addr().clone());
+                    if selected != next {
+                        selected = next;
+                        let peer = connection.remote_id().fmt_short();
+                        match &selected {
+                            Some(iroh::TransportAddr::Relay(url)) => println!("peer={peer} path=relay relay={url}"),
+                            Some(iroh::TransportAddr::Ip(_)) => println!("peer={peer} path=direct"),
+                            _ => println!("peer={peer} path=unknown"),
+                        }
+                    }
+                }
+                packet = conn_rx.next() => {
+                    let Some(packet) = packet else { break };
                     match packet {
                         Ok(packet) => if let Some((source, _)) = parse_packet_addrs(packet.as_ref()) {
                             let mut found = false;
@@ -78,6 +94,7 @@ pub async fn run_connection(connection: Connection, mut rx: GatedReceiver<IpPack
         Ok(())
     }.await;
 
+    println!("peer={} path=disconnected", connection.remote_id().fmt_short());
     rx.set_enabled(false);
     rx
 }

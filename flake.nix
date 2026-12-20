@@ -6,7 +6,7 @@
       inherit system;
       overlays = [ inputs.rust-overlay.overlays.default ];
     };
-    forSystems = f: nixpkgs.lib.genAttrs (import systems) (system: let
+    forSystems = f: nixpkgs.lib.genAttrs (nixpkgs.lib.remove "x86_64-darwin" (import systems)) (system: let
       pkgs = pkgs' system;
 
       mkDevShell = args: pkgs.mkShell (let
@@ -30,9 +30,19 @@
       args = { inherit pkgs mkDevShell; };
     in f args);
 
-    cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-    msrv = cargoToml.workspace.package.rust-version;
+    eachLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
   in {
+    packages = eachLinux (system: rec {
+      wiresneak = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      default = wiresneak;
+    });
+    nixosModules.irohMesh = import ./nix/module.nix;
+    nixosModules.default = self.nixosModules.irohMesh;
+    checks = eachLinux (system: {
+      inherit (self.packages.${system}) wiresneak;
+      mesh = import ./nix/check.nix { inherit nixpkgs system; };
+    });
+
     devShells = forSystems ({ pkgs, mkDevShell, ... }: let
       mkShell = toolchain: mkDevShell (self: {
         nativeBuildInputs = [
@@ -43,13 +53,11 @@
           pkgs.pkg-config
         ];
       });
-      msrvShadow = msrv;
     in rec {
       default = stable;
 
       stable = mkShell pkgs.rust-bin.stable.latest.default;
       nightly = mkShell (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.default));
-      msrv = mkShell pkgs.rust-bin.stable.${msrvShadow}.default;
     });
   };
 

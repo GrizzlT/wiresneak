@@ -19,6 +19,8 @@ path = "src/daemon/main.rs"
 [dependencies]
 tun-rs = { version = "2", features = [ "async" ] }
 iroh = "1.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1.54", features =[ "full" ] }
 tokio-stream = "0.1"
 futures-util = "0.3"
