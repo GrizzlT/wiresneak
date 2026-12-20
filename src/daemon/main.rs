@@ -1,6 +1,8 @@
 use std::{borrow::Cow, net::IpAddr, path::PathBuf};
 
 use anyhow::Context;
+use futures_util::StreamExt;
+use iroh::Watcher;
 use ipnet::IpNet;
 use iroh::{Endpoint, SecretKey, dns::DnsResolver, endpoint::presets, endpoint_info::AddrFilter};
 use wiresneak::{GATED_CHANNEL_BUFFER, PubkeyToId, config::TunnelConfig, sync::gated_channel, tunnel::start_tunnel};
@@ -13,6 +15,7 @@ use crate::{connection::{connect_loop, run_connection}, hook::AcceptHook, protoc
 pub mod connection;
 pub mod hook;
 pub mod protocol;
+mod relay;
 
 enum Args {
     Serve {
@@ -85,8 +88,6 @@ async fn main() -> anyhow::Result<()> {
     let config: TunnelConfig = toml::from_str(&std::fs::read_to_string(&config).context("Could not read config")?).context("Could not parse config file")?;
     let self_id = config.interface.priv_key.public();
 
-    println!("{config:?}");
-
     // Build prefix tree and create endoint
     let mut keymap = PubkeyToId::new();
 
@@ -113,6 +114,7 @@ async fn main() -> anyhow::Result<()> {
     println!("Computed prefix trie: {peers_v6:?}");
 
     let mut endpoint = Endpoint::builder(presets::N0)
+        .relay_mode(config.interface.relay_mode()?)
         .secret_key(config.interface.priv_key)
         .alpns([ALPN.into()].into())
         .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
@@ -139,6 +141,18 @@ async fn main() -> anyhow::Result<()> {
     }
     let endpoint = endpoint.bind().await?;
 
+    let mut statuses = endpoint.home_relay_status().stream();
+    tokio::spawn(async move {
+        while let Some(relays) = statuses.next().await {
+            for relay in relays {
+                println!("home_relay={} connected={} denied={}", relay.url(),
+                    relay.is_connected(), relay.auth_denied_reason().is_some());
+            }
+        }
+    });
+    if config.interface.use_public_relays && !config.interface.relay_urls.is_empty() {
+        relay::start(endpoint.clone(), config.interface.relay_urls)?;
+    }
     endpoint.online().await;
     println!("Endpoint up!");
 

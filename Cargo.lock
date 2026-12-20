@@ -4122,6 +4122,8 @@ dependencies = [
  "iroh",
  "lexopt",
  "prefix-trie",
+ "reqwest",
+ "rustls",
  "sd-notify",
  "serde",
  "tokio",
